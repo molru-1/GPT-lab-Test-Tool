@@ -12,11 +12,12 @@ Rust(egui)로 만들었고, 실제 연산은 레포의 PyTorch 코드를 그대�
 | 레포 선택 | 폴더를 고르면 데이터·결과 폴더, 레포의 `.venv` 파이썬, 사용 가능한 장치를 자동으로 채웁니다. |
 | 학습 | 규모(Smoke/Light/Basic) 선택 후 epoch, batch, learning rate, `emb_dim`, 층 수, head 수, context, 어휘 크기, seed 등을 덮어쓸 수 있습니다. 빈칸이면 규모 기본값입니다. |
 | 장치 선택 | PyTorch가 인식하는 CUDA / ROCm / Apple MPS / Intel XPU / DirectML / CPU 중 선택합니다. |
+| 이어서 학습(파인튜닝) | *이어서 학습* 을 켜고 기반 실행 이름을 적으면 그 실행의 모델·vocab·config를 이어받아 새 데이터로 계속 학습합니다. 결과는 *실행 이름*에 저장되어 기반 결과를 덮어쓰지 않습니다(같은 이름이면 덮어씀). 모델 크기 옵션은 무시되고, optimizer 상태는 새로 시작합니다. |
 | vocab 재사용 | 저장된 `vocab.json`을 지정하면 느린 BPE 학습을 건너뜁니다. |
 | 데이터 이동·삭제 | 선택한 폴더의 `.txt`만 옮기거나 지웁니다. (레포·상위·홈 폴더는 막습니다.) |
 | 테스트 | `pytest tests`를 실행해 결과를 로그에 보여줍니다. |
 | 출력 테스트 | 프롬프트, 길이, temperature, top-k로 문장을 생성합니다. |
-| 감성 분류 | 학습한 언어 모델을 긍정/부정 분류로 미세 튜닝(`분류 학습`)하고, 리뷰 한 줄을 분류(`분류`)합니다. 데이터 폴더에 `nsmc_sentiment_train.jsonl`, `nsmc_sentiment_val.jsonl`이 필요합니다. 결과는 `clf.pth`입니다. |
+| 감성 분류 | 학습한 언어 모델을 긍정/부정 분류로 미세 튜닝(`분류 학습`)하고, 리뷰 한 줄을 분류(`분류`)합니다. 데이터 폴더의 `nsmc_sentiment_train.jsonl`, `nsmc_sentiment_val.jsonl`을 쓰거나, *학습/검증 jsonl*로 직접 지정할 수 있습니다(`{"text":..., "label":0|1}` 한 줄씩). 결과는 `clf.pth`입니다. |
 | 중지 | 실행 중인 작업을 멈춥니다. |
 
 결과는 `<레포>/runs/<실행 이름>/`(`ckpt.pth`, `vocab.json`, `config.json`)에 저장됩니다. 실행 이름을 바꾸면 이전 결과를 덮어쓰지 않습니다.
@@ -46,7 +47,8 @@ Rust(egui)로 만들었고, 실제 연산은 레포의 PyTorch 코드를 그대�
 | 항목 | 상태 |
 |---|---|
 | macOS (Apple Silicon, MPS) | 레포 자동 인식, 학습, 출력 테스트를 직접 실행해 확인 |
-| 감성 분류 | 백엔드를 터미널에서 실행해 분류 학습·분류까지 확인(Smoke 규모라 정확도는 약 50%). GUI의 분류 버튼은 눌러 보지 못했습니다. |
+| 이어서 학습 | 백엔드를 터미널에서 실행해 확인(기반 loss에서 이어서 내려감, 없는 기반 이름은 오류). GUI 체크박스는 눌러 보지 못했습니다. |
+| 감성 분류 | 백엔드를 터미널에서 실행해 분류 학습·분류까지 확인(사용자 지정 jsonl 포함)(Smoke 규모라 정확도는 약 50%). GUI의 분류 버튼은 눌러 보지 못했습니다. |
 | Windows `.exe` | 크로스 빌드만 했고 **실행은 확인하지 못했습니다** |
 | CUDA / ROCm / XPU / DirectML | 코드는 장치 감지를 지원하지만 **실제 GPU에서는 확인하지 못했습니다** |
 | 이동·삭제·pytest·환경 설치·중지 버튼 | 눌러 보지 못했습니다 |
@@ -59,7 +61,8 @@ macOS 앱은 서명되지 않았습니다. 다른 Mac에서 열리지 않으면 
 필요: Rust, (선택) Windows용 크로스 빌드에 `mingw-w64`.
 
 ```bash
-./build.sh   # dist/GPT Lab.app, dist/gpt-lab-gui.exe
+./build.sh          # dist/GPT Lab.app, dist/gpt-lab-gui.exe
+./build.sh out-dir  # 실행 중인 앱을 덮어쓰지 않으려면 다른 폴더에
 ```
 
 Windows에서 직접 빌드하려면 `cargo build --release`로 충분합니다.

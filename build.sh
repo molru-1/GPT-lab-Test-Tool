@@ -1,12 +1,13 @@
 #!/bin/sh
-# 실행: ./build.sh   결과: dist/GPT Lab.app (맥), dist/gpt-lab-gui.exe (윈도우)
+# 실행: ./build.sh [출력 폴더]   기본 dist/ -> GPT Lab.app (맥), gpt-lab-gui.exe (윈도우)
 # 윈도우 exe는 mingw-w64가 필요하다: brew install mingw-w64 && rustup target add x86_64-pc-windows-gnu
 set -e
 cd "$(dirname "$0")"
-rm -rf dist && mkdir -p dist
+OUT="${1:-dist}"  # 실행 중인 앱을 덮어쓰지 않으려면 다른 폴더를 지정
+rm -rf "$OUT" && mkdir -p "$OUT"
 
 cargo build --release
-APP="dist/GPT Lab.app/Contents"
+APP="$OUT/GPT Lab.app/Contents"
 mkdir -p "$APP/MacOS"
 cp target/release/gpt-lab-gui "$APP/MacOS/gpt-lab-gui"
 cat > "$APP/Info.plist" <<PLIST
@@ -22,12 +23,12 @@ cat > "$APP/Info.plist" <<PLIST
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --deep -s - "dist/GPT Lab.app" 2>/dev/null || true
+codesign --force --deep -s - "$OUT/GPT Lab.app" 2>/dev/null || true
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null; then
   cargo build --release --target x86_64-pc-windows-gnu
-  cp target/x86_64-pc-windows-gnu/release/gpt-lab-gui.exe dist/
+  cp target/x86_64-pc-windows-gnu/release/gpt-lab-gui.exe "$OUT/"
 else
   echo "mingw-w64가 없어 .exe는 건너뜀"
 fi
-ls -lh dist
+ls -lh "$OUT"

@@ -52,6 +52,9 @@ struct App {
     run_name: String,
     python: String,
     vocab_file: String,
+    resume: bool,        // 이어서 학습(파인튜닝)
+    resume_from: String, // 이어받을 실행 이름
+    cls_files: Vec<String>, // 분류 학습/검증 jsonl (비우면 데이터 폴더의 nsmc_sentiment_*)
     pip_extra: String,
     preset: usize,
     fields: Vec<String>,
@@ -148,6 +151,9 @@ impl App {
             run_name: "default".into(),
             python: String::new(),
             vocab_file: String::new(),
+            resume: false,
+            resume_from: "default".into(),
+            cls_files: vec![String::new(); 2],
             pip_extra: String::new(),
             preset: 0,
             fields: vec![String::new(); FIELDS.len()],
@@ -244,6 +250,12 @@ impl App {
             };
             m.insert(key.to_string(), val);
         }
+        if self.resume {
+            if self.resume_from.trim().is_empty() {
+                return Err("이어받을 실행 이름을 입력하세요.".into());
+            }
+            m.insert("resume_run".into(), self.resume_from.trim().into());
+        }
         if !self.vocab_file.trim().is_empty() {
             m.insert("vocab_file".into(), self.vocab_file.trim().into());
         }
@@ -271,6 +283,11 @@ impl App {
             m.insert("epochs".into(), int(2, "epoch")?.into());
             let lr: f64 = self.cls[3].trim().parse().map_err(|_| "lr은 숫자여야 합니다.".to_string())?;
             m.insert("lr".into(), lr.into());
+            for (i, key) in ["train_file", "val_file"].iter().enumerate() {
+                if !self.cls_files[i].trim().is_empty() {
+                    m.insert(key.to_string(), self.cls_files[i].trim().into());
+                }
+            }
         } else {
             m.insert("text".into(), self.review.clone().into());
         }
@@ -596,6 +613,12 @@ impl eframe::App for App {
                             }
                         }
                     });
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.resume, "이어서 학습(파인튜닝)");
+                        ui.label("기반 실행 이름");
+                        ui.add(egui::TextEdit::singleline(&mut self.resume_from).desired_width(120.0));
+                        ui.label("→ 결과는 위 '실행 이름'에 저장 (모델 크기·vocab은 기반을 따름)");
+                    });
                     path_row(ui, "vocab 재사용", &mut self.vocab_file, false);
                     path_row(ui, "결과 폴더", &mut self.out_dir, true);
                 });
@@ -645,7 +668,9 @@ impl eframe::App for App {
                 });
                 ui.separator();
                 ui.add_enabled_ui(idle && has_repo, |ui| {
-                    ui.strong("감성 분류 (먼저 위에서 언어 모델을 학습해야 함)");
+                    ui.strong("감성 분류 (위 '실행 이름'의 언어 모델을 불러와 분류용으로 파인튜닝)");
+                    path_row(ui, "학습 jsonl", &mut self.cls_files[0], false);
+                    path_row(ui, "검증 jsonl", &mut self.cls_files[1], false);
                     ui.horizontal(|ui| {
                         for (i, label) in ["학습 수", "검증 수", "epoch", "lr"].iter().enumerate() {
                             ui.label(*label);

@@ -82,10 +82,20 @@ def cmd_train(o, repo, torch):
     from bpe import BPETokenizer
     from dataset import create_dataloader_v1
     from model import GPTModel
-    from train import train_model_simple
+    from train import load_checkpoint, train_model_simple
     from utils import count_parameters, set_seed
 
-    cfg, tr_cfg, data = build_config(o, configs)
+    resume = o.get("resume_run")  # 이어서 학습(파인튜닝): 기존 실행의 모델·vocab·config를 이어받는다
+    if resume:
+        base = Path(o["out_dir"]) / resume
+        if not (base / "ckpt.pth").exists():
+            raise ValueError(f"{base}에 이어받을 학습 결과가 없습니다.")
+        size_keys = ("emb_dim", "n_layers", "n_heads", "context_length", "drop_rate", "vocab_size")
+        _, tr_cfg, data = build_config({k: v for k, v in o.items() if k not in size_keys}, configs)
+        cfg = json.loads((base / "config.json").read_text(encoding="utf-8"))  # 크기 옵션은 무시
+        print(f"이어서 학습: {base} (모델 크기 옵션은 무시, 저장된 config 사용)", flush=True)
+    else:
+        cfg, tr_cfg, data = build_config(o, configs)
     files = sorted(Path(o["data_dir"]).glob("*.txt"))
     if not files:
         raise ValueError(f"{o['data_dir']}에 .txt 파일이 없습니다.")
@@ -97,7 +107,10 @@ def cmd_train(o, repo, torch):
 
     out = Path(o["out_dir"]) / o["run_name"]
     out.mkdir(parents=True, exist_ok=True)
-    if o.get("vocab_file"):
+    if resume:
+        tok = BPETokenizer().load(base / "vocab.json")  # 기존 vocab 고정: 모델 어휘와 같아야 함
+        print(f"vocab 재사용: 어휘 {len(tok.id_to_token)}개 (BPE 건너뜀)", flush=True)
+    elif o.get("vocab_file"):
         tok = BPETokenizer().load(o["vocab_file"])
         print(f"vocab 재사용: 어휘 {len(tok.id_to_token)}개 (BPE 건너뜀)", flush=True)
     else:
@@ -116,6 +129,10 @@ def cmd_train(o, repo, torch):
     set_seed(int(o.get("seed") or 42))
     device = pick_device(torch, o.get("device", "auto"))
     model = GPTModel(cfg).to(device)
+    if resume:
+        load_checkpoint(model, None, str(base / "ckpt.pth"), device)  # shortcut: optimizer 상태는 새로 시작
+        if base.resolve() == out.resolve():
+            print("주의: 실행 이름이 같아 기존 결과를 덮어씁니다.", flush=True)
     print(f"device {device} | 파라미터 {count_parameters(model):,} | {len(tr)} steps/epoch", flush=True)
     opt = torch.optim.AdamW(model.parameters(), lr=tr_cfg["learning_rate"], weight_decay=tr_cfg["weight_decay"])
     train_model_simple(model, tr, va, opt, device, num_epochs=tr_cfg["num_epochs"],
@@ -166,7 +183,8 @@ def cmd_finetune(o, repo, torch):
 
     run, cfg, tok, device = load_run(o, torch)
     d = Path(o["data_dir"])
-    paths = [d / "nsmc_sentiment_train.jsonl", d / "nsmc_sentiment_val.jsonl"]
+    paths = [Path(o.get("train_file") or d / "nsmc_sentiment_train.jsonl"),
+             Path(o.get("val_file") or d / "nsmc_sentiment_val.jsonl")]  # {"text","label":0/1} jsonl
     for p in paths:
         if not p.exists():
             raise ValueError(f"{p}가 없습니다. 데이터 폴더에 감성 데이터(jsonl)가 필요합니다.")
