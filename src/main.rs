@@ -61,6 +61,8 @@ struct App {
     n_tokens: String,
     temperature: String,
     top_k: String,
+    cls: Vec<String>, // 분류 학습: 학습 수, 검증 수, epoch, lr
+    review: String,
     log: Vec<String>,
     rx: mpsc::Receiver<Msg>,
     tx: mpsc::Sender<Msg>,
@@ -155,6 +157,8 @@ impl App {
             n_tokens: "40".into(),
             temperature: "0.0".into(),
             top_k: "0".into(),
+            cls: ["4000", "800", "3", "0.0005"].map(String::from).to_vec(),
+            review: "정말 재미있는 영화".into(),
             log: vec!["레포 폴더를 선택하세요.".into()],
             rx,
             tx,
@@ -255,6 +259,21 @@ impl App {
         m.insert("n_tokens".into(), n.into());
         m.insert("temperature".into(), t.into());
         m.insert("top_k".into(), k.into());
+        Ok(serde_json::Value::Object(m).to_string())
+    }
+
+    fn cls_opts(&self, train: bool) -> Result<String, String> {
+        let mut m = self.base_opts();
+        if train {
+            let int = |i: usize, name: &str| self.cls[i].trim().parse::<i64>().map_err(|_| format!("'{name}'에 정수를 넣으세요."));
+            m.insert("n_train".into(), int(0, "학습 수")?.into());
+            m.insert("n_val".into(), int(1, "검증 수")?.into());
+            m.insert("epochs".into(), int(2, "epoch")?.into());
+            let lr: f64 = self.cls[3].trim().parse().map_err(|_| "lr은 숫자여야 합니다.".to_string())?;
+            m.insert("lr".into(), lr.into());
+        } else {
+            m.insert("text".into(), self.review.clone().into());
+        }
         Ok(serde_json::Value::Object(m).to_string())
     }
 
@@ -617,6 +636,38 @@ impl eframe::App for App {
                             match self.sample_opts() {
                                 Ok(o) => {
                                     let a = self.backend_args("sample", Some(o));
+                                    self.spawn(vec![a], true, false);
+                                }
+                                Err(e) => self.log(e),
+                            }
+                        }
+                    });
+                });
+                ui.separator();
+                ui.add_enabled_ui(idle && has_repo, |ui| {
+                    ui.strong("감성 분류 (먼저 위에서 언어 모델을 학습해야 함)");
+                    ui.horizontal(|ui| {
+                        for (i, label) in ["학습 수", "검증 수", "epoch", "lr"].iter().enumerate() {
+                            ui.label(*label);
+                            ui.add(egui::TextEdit::singleline(&mut self.cls[i]).desired_width(60.0));
+                        }
+                        if ui.button("분류 학습").clicked() {
+                            match self.cls_opts(true) {
+                                Ok(o) => {
+                                    let a = self.backend_args("finetune", Some(o));
+                                    self.spawn(vec![a], false, false);
+                                }
+                                Err(e) => self.log(e),
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("리뷰");
+                        ui.add(egui::TextEdit::singleline(&mut self.review).desired_width(420.0));
+                        if ui.button("분류").clicked() {
+                            match self.cls_opts(false) {
+                                Ok(o) => {
+                                    let a = self.backend_args("classify", Some(o));
                                     self.spawn(vec![a], true, false);
                                 }
                                 Err(e) => self.log(e),

@@ -145,10 +145,73 @@ def cmd_sample(o, repo, torch):
     print("[출력] " + token_ids_to_text(out, tok), flush=True)
 
 
+def load_run(o, torch):
+    """학습된 LM 실행 폴더에서 (폴더, config, tokenizer, device)를 읽는다."""
+    from bpe import BPETokenizer
+    run = Path(o["out_dir"]) / o["run_name"]
+    if not (run / "ckpt.pth").exists():
+        raise ValueError(f"{run}에 사전 학습 결과가 없습니다. 먼저 '학습'으로 언어 모델을 학습하세요.")
+    cfg = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    return run, cfg, BPETokenizer().load(run / "vocab.json"), pick_device(torch, o.get("device", "auto"))
+
+
+def cmd_finetune(o, repo, torch):
+    """사전 학습한 LM을 감성 분류(긍정/부정)로 미세 튜닝한다. 결과: <실행 폴더>/clf.pth"""
+    from torch.utils.data import DataLoader
+    from finetune import (NSMCDataset, classify_review, load_sentiment_jsonl,
+                          prepare_for_classification, train_classifier_simple)
+    from model import GPTModel
+    from train import load_checkpoint
+    from utils import count_parameters, set_seed
+
+    run, cfg, tok, device = load_run(o, torch)
+    d = Path(o["data_dir"])
+    paths = [d / "nsmc_sentiment_train.jsonl", d / "nsmc_sentiment_val.jsonl"]
+    for p in paths:
+        if not p.exists():
+            raise ValueError(f"{p}가 없습니다. 데이터 폴더에 감성 데이터(jsonl)가 필요합니다.")
+    pad, ctx = tok.get_pad_id(), cfg["context_length"]
+    tr_rows = load_sentiment_jsonl(paths[0], limit=int(o["n_train"]))
+    va_rows = load_sentiment_jsonl(paths[1], limit=int(o["n_val"]))
+    bs = int(o.get("batch_size") or 16)
+    tr = DataLoader(NSMCDataset(tr_rows, tok, max_length=ctx, pad_token_id=pad), batch_size=bs, shuffle=True, drop_last=True)
+    va = DataLoader(NSMCDataset(va_rows, tok, max_length=ctx, pad_token_id=pad), batch_size=64, shuffle=False)
+    if len(tr) == 0 or len(va) == 0:
+        raise ValueError("분류 데이터가 너무 적습니다. 학습/검증 수를 늘리거나 batch를 줄이세요.")
+
+    set_seed(int(o.get("seed") or 42))
+    backbone = GPTModel(cfg).to(device)
+    load_checkpoint(backbone, None, str(run / "ckpt.pth"), device)
+    model = prepare_for_classification(backbone, num_classes=2).to(device)
+    print(f"device {device} | 학습 파라미터 {count_parameters(model):,} | {len(tr)} steps/epoch", flush=True)
+    opt = torch.optim.AdamW(model.parameters(), lr=float(o["lr"]), weight_decay=0.1)
+    train_classifier_simple(model, tr, va, opt, device, num_epochs=int(o["epochs"]),
+                            eval_freq=50, eval_iter=5, pad_token_id=pad)
+    torch.save(model.state_dict(), run / "clf.pth")
+    for r in va_rows[:5]:
+        pred = classify_review(r["text"], model, tok, device, max_length=ctx, pad_token_id=pad)
+        print(f"정답 {'긍정' if r['label'] else '부정'} | 예측 {pred} | {r['text'][:40]}", flush=True)
+    print(f"분류 학습 완료 -> {run / 'clf.pth'}", flush=True)
+
+
+def cmd_classify(o, repo, torch):
+    from finetune import classify_review, prepare_for_classification
+    from model import GPTModel
+
+    run, cfg, tok, device = load_run(o, torch)
+    if not (run / "clf.pth").exists():
+        raise ValueError(f"{run}에 분류 모델(clf.pth)이 없습니다. 먼저 '분류 학습'을 실행하세요.")
+    model = prepare_for_classification(GPTModel(cfg), num_classes=2)
+    model.load_state_dict(torch.load(run / "clf.pth", map_location="cpu"))
+    model.to(device)
+    label = classify_review(o["text"], model, tok, device, max_length=cfg["context_length"], pad_token_id=tok.get_pad_id())
+    print(f"[분류] {label} <- {o['text']}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", required=True)
-    ap.add_argument("cmd", choices=["devices", "train", "sample"])
+    ap.add_argument("cmd", choices=["devices", "train", "sample", "finetune", "classify"])
     ap.add_argument("--opts", default="{}")
     a = ap.parse_args()
     repo = Path(a.repo).resolve()
@@ -158,7 +221,8 @@ def main():
         import torch
         o = json.loads(a.opts)
         {"devices": lambda: cmd_devices(torch), "train": lambda: cmd_train(o, repo, torch),
-         "sample": lambda: cmd_sample(o, repo, torch)}[a.cmd]()
+         "sample": lambda: cmd_sample(o, repo, torch), "finetune": lambda: cmd_finetune(o, repo, torch),
+         "classify": lambda: cmd_classify(o, repo, torch)}[a.cmd]()
     except Exception as e:  # GUI 로그에 원인을 그대로 보여준다
         print(f"오류: {type(e).__name__}: {e}", flush=True)
         sys.exit(1)
